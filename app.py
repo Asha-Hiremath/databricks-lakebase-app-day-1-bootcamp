@@ -28,6 +28,7 @@ _w = WorkspaceClient()
 
 TABLE_NAME = os.environ.get("MASSIVE_TABLE_NAME", "massive_records")
 WATCHLIST_TABLE_NAME = os.environ.get("WATCHLIST_TABLE_NAME", "watchlist")
+NEWS_TABLE_NAME = os.environ.get("NEWS_TABLE_NAME", "ticker_news")
 
 # Basic stock ticker shape check: 1-10 uppercase letters, with an optional
 # ".X" or ".XX" share-class suffix (e.g. "BRK.B"). This rejects obviously
@@ -56,8 +57,47 @@ def ensure_watchlist_table():
             symbol TEXT NOT NULL,
             email TEXT NOT NULL,
             latest_price NUMERIC,
+            open_price NUMERIC,
+            high NUMERIC,
+            low NUMERIC,
+            volume BIGINT,
+            price_change_pct NUMERIC,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             PRIMARY KEY (symbol, email)
+        )
+        """
+    )
+    # Add new columns to existing table if they don't exist
+    lakebase.run_write(
+        f"ALTER TABLE {WATCHLIST_TABLE_NAME} ADD COLUMN IF NOT EXISTS open_price NUMERIC"
+    )
+    lakebase.run_write(
+        f"ALTER TABLE {WATCHLIST_TABLE_NAME} ADD COLUMN IF NOT EXISTS high NUMERIC"
+    )
+    lakebase.run_write(
+        f"ALTER TABLE {WATCHLIST_TABLE_NAME} ADD COLUMN IF NOT EXISTS low NUMERIC"
+    )
+    lakebase.run_write(
+        f"ALTER TABLE {WATCHLIST_TABLE_NAME} ADD COLUMN IF NOT EXISTS volume BIGINT"
+    )
+    lakebase.run_write(
+        f"ALTER TABLE {WATCHLIST_TABLE_NAME} ADD COLUMN IF NOT EXISTS price_change_pct NUMERIC"
+    )
+
+
+def ensure_news_table():
+    """Create the news table in Lakebase if it doesn't exist yet."""
+    lakebase.run_write(
+        f"""
+        CREATE TABLE IF NOT EXISTS {NEWS_TABLE_NAME} (
+            symbol TEXT NOT NULL,
+            news_id TEXT NOT NULL,
+            title TEXT,
+            publisher TEXT,
+            article_url TEXT,
+            published_utc TIMESTAMPTZ,
+            fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (symbol, news_id)
         )
         """
     )
@@ -75,6 +115,29 @@ def _current_user_email() -> str:
     if header_email:
         return header_email
     return _w.current_user.me().user_name
+
+
+def _extract_stock_data(data: dict) -> dict | None:
+    """
+    Extract stock price data from Massive API (Polygon.io) response.
+    The /v2/aggs/ticker/{symbol}/prev endpoint returns:
+    {"results": [{"o": open, "c": close, "h": high, "l": low, "v": volume}]}
+    """
+    if not data or not isinstance(data, dict):
+        return None
+    
+    results = data.get("results", [])
+    if not results or not isinstance(results, list) or len(results) == 0:
+        return None
+    
+    result = results[0]
+    return {
+        "open": result.get("o"),
+        "close": result.get("c"),
+        "high": result.get("h"),
+        "low": result.get("l"),
+        "volume": result.get("v")
+    }
 
 
 @app.route("/healthz")
@@ -142,7 +205,7 @@ def get_watchlist():
     ensure_watchlist_table()
     email = _current_user_email()
     rows = lakebase.run_query(
-        f"SELECT symbol, email, latest_price, updated_at FROM {WATCHLIST_TABLE_NAME} "
+        f"SELECT symbol, email, latest_price, open_price, high, low, volume, price_change_pct, updated_at FROM {WATCHLIST_TABLE_NAME} "
         f"WHERE email = %s ORDER BY symbol ASC",
         (email,),
     )
@@ -175,26 +238,117 @@ def add_to_watchlist():
         # Massive returns a 404/4xx for tickers it doesn't recognize.
         return jsonify({"error": f"Unknown ticker symbol: {symbol}"}), 400
 
-    price = _extract_latest_price(data)
-    if price is None:
+    stock_data = _extract_stock_data(data)
+    if stock_data is None or stock_data.get('close') is None:
         # No usable price in the response (e.g. delisted/invalid ticker
         # that still 200s with an empty result set) - don't add it.
         return jsonify({"error": f"No price data available for ticker: {symbol}"}), 400
 
     email = _current_user_email()
 
+    # Calculate price change percentage
+    price_change_pct = None
+    if stock_data.get('close') and stock_data.get('open'):
+        price_change_pct = ((stock_data['close'] - stock_data['open']) / stock_data['open']) * 100
+
     lakebase.run_write(
         f"""
-        INSERT INTO {WATCHLIST_TABLE_NAME} (symbol, email, latest_price, updated_at)
-        VALUES (%s, %s, %s, now())
+        INSERT INTO {WATCHLIST_TABLE_NAME} 
+        (symbol, email, latest_price, open_price, high, low, volume, price_change_pct, updated_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
         ON CONFLICT (symbol, email) DO UPDATE
             SET latest_price = EXCLUDED.latest_price,
+                open_price = EXCLUDED.open_price,
+                high = EXCLUDED.high,
+                low = EXCLUDED.low,
+                volume = EXCLUDED.volume,
+                price_change_pct = EXCLUDED.price_change_pct,
                 updated_at = EXCLUDED.updated_at
         """,
-        (symbol, email, price),
+        (symbol, email, stock_data['close'], stock_data.get('open'), 
+         stock_data.get('high'), stock_data.get('low'), stock_data.get('volume'), price_change_pct),
     )
 
-    return jsonify({"symbol": symbol, "email": email, "latest_price": price})
+    return jsonify({
+        "symbol": symbol, 
+        "email": email, 
+        "latest_price": stock_data['close'],
+        "price_change_pct": price_change_pct,
+        "volume": stock_data.get('volume'),
+        "high": stock_data.get('high'),
+        "low": stock_data.get('low')
+    })
+
+
+@app.route("/watchlist/<symbol>", methods=["DELETE"])
+def delete_from_watchlist(symbol):
+    """Remove a symbol from the current user's watchlist."""
+    ensure_watchlist_table()
+    
+    symbol = symbol.strip().upper() if isinstance(symbol, str) else ""
+    if not symbol:
+        return jsonify({"error": "Symbol is required"}), 400
+    
+    email = _current_user_email()
+    
+    lakebase.run_write(
+        f"DELETE FROM {WATCHLIST_TABLE_NAME} WHERE symbol = %s AND email = %s",
+        (symbol, email),
+    )
+    
+    return jsonify({"symbol": symbol, "deleted": True})
+
+
+@app.route("/news/<symbol>", methods=["GET"])
+def get_ticker_news(symbol):
+    """Fetch and store news for a ticker symbol."""
+    ensure_news_table()
+    
+    symbol = symbol.strip().upper() if isinstance(symbol, str) else ""
+    if not symbol or not _TICKER_RE.match(symbol):
+        return jsonify({"error": f"Invalid ticker symbol: {symbol!r}"}), 400
+    
+    client = MassiveClient()
+    try:
+        data = client.get_ticker_news(symbol, limit=10)
+    except requests.HTTPError as e:
+        return jsonify({"error": f"Failed to fetch news: {str(e)}"}), 400
+    
+    # Extract news articles from API response
+    results = data.get("results", [])
+    if not results:
+        return jsonify({"symbol": symbol, "news": []})
+    
+    # Store news in database
+    for article in results:
+        try:
+            lakebase.run_write(
+                f"""
+                INSERT INTO {NEWS_TABLE_NAME} 
+                (symbol, news_id, title, publisher, article_url, published_utc, fetched_at)
+                VALUES (%s, %s, %s, %s, %s, %s, now())
+                ON CONFLICT (symbol, news_id) DO NOTHING
+                """,
+                (
+                    symbol,
+                    article.get('id', ''),
+                    article.get('title', ''),
+                    article.get('publisher', {}).get('name', ''),
+                    article.get('article_url', ''),
+                    article.get('published_utc', None),
+                ),
+            )
+        except Exception as e:
+            logger.warning(f"Failed to store news article: {e}")
+    
+    # Return latest news from database
+    rows = lakebase.run_query(
+        f"SELECT title, publisher, article_url, published_utc FROM {NEWS_TABLE_NAME} "
+        f"WHERE symbol = %s ORDER BY published_utc DESC LIMIT 10",
+        (symbol,),
+    )
+    
+    return jsonify({"symbol": symbol, "news": rows})
 
 
 def _extract_latest_price(data: dict) -> float | None:

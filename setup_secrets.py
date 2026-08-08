@@ -13,17 +13,23 @@ import getpass
 w = WorkspaceClient()
 
 # TODO: Fill in your values below
-massive_api_key = "uSVFxun3Y2a33_UHHZisw5CU2Ej6SXBb"
-lakebase_url = "https://lakebase-bootcamp-app-1803245401151092.aws.databricksapps.com"
+massive_api_key = "zS0NPjicQLW2Au4qA7UTpB1jq89D1Csb"
+lakebase_url = "postgresql://BootCamp_user:npg_lEp3LzgXZ0Bh@ep-steep-poetry-d8o7xyj7.database.us-east-2.cloud.databricks.com/databricks_postgres?sslmode=require"
 
-w.secrets.create_scope(scope="massive")
+try:
+    w.secrets.create_scope(scope="massive")
+except Exception:
+    pass  # Scope already exists
 w.secrets.put_secret(
     scope="massive",
     key="api-key",
     string_value=massive_api_key
 )
 
-w.secrets.create_scope(scope="database")
+try:
+    w.secrets.create_scope(scope="database")
+except Exception:
+    pass  # Scope already exists
 w.secrets.put_secret(
     scope="database",
     key="lakebase-url",

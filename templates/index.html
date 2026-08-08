@@ -4,25 +4,239 @@
   <meta charset="UTF-8">
   <title>Massive Stock Watchlist</title>
   <style>
-    body { font-family: -apple-system, Arial, sans-serif; max-width: 560px; margin: 60px auto; color: #222; }
-    h1 { font-size: 20px; }
-    label { display: block; margin-top: 16px; font-weight: 600; }
-    input[type="text"] { width: 100%; padding: 8px; margin-top: 6px; box-sizing: border-box; }
-    button { margin-top: 16px; padding: 8px 16px; cursor: pointer; }
-    #result { margin-top: 20px; white-space: pre-wrap; background: #f6f6f6; padding: 12px; border-radius: 6px; min-height: 20px; }
-    .hint { color: #777; font-size: 13px; margin-top: 4px; }
-    table { width: 100%; margin-top: 24px; border-collapse: collapse; }
-    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #ddd; }
-    th { font-size: 13px; color: #555; text-transform: uppercase; }
+    * { box-sizing: border-box; }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.1); }
+    }
+    body { 
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 40px 20px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      color: #2d3748;
+    }
+    .container {
+      background: white;
+      border-radius: 16px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+      padding: 40px;
+    }
+    h1 { 
+      font-size: 32px;
+      font-weight: 700;
+      margin: 0 0 12px 0;
+      color: #1a202c;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .icon-pulse {
+      display: inline-block;
+      animation: pulse 2s ease-in-out infinite;
+    }
+    .hint { 
+      color: #718096;
+      font-size: 14px;
+      margin: 0 0 32px 0;
+      line-height: 1.6;
+    }
+    form {
+      background: #f7fafc;
+      padding: 24px;
+      border-radius: 12px;
+      border: 1px solid #e2e8f0;
+    }
+    label { 
+      display: block;
+      margin-bottom: 8px;
+      font-weight: 600;
+      color: #2d3748;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    input[type="text"] { 
+      width: 100%;
+      padding: 12px 16px;
+      border: 2px solid #e2e8f0;
+      border-radius: 8px;
+      font-size: 16px;
+      transition: all 0.2s;
+      background: white;
+    }
+    input[type="text"]:focus {
+      outline: none;
+      border-color: #667eea;
+      box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+    }
+    button { 
+      margin-top: 16px;
+      padding: 12px 32px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.3s;
+      box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+    }
+    button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(102, 126, 234, 0.5);
+    }
+    button:active {
+      transform: translateY(0);
+    }
+    #result { 
+      margin-top: 20px;
+      white-space: pre-wrap;
+      background: #edf2f7;
+      padding: 16px;
+      border-radius: 8px;
+      min-height: 20px;
+      border-left: 4px solid #667eea;
+      color: #2d3748;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    table { 
+      width: 100%;
+      margin-top: 32px;
+      border-collapse: separate;
+      border-spacing: 0;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    thead {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    }
+    th {
+      text-align: left;
+      padding: 16px;
+      font-size: 12px;
+      color: white;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      font-weight: 600;
+    }
+    td {
+      padding: 16px;
+      border-bottom: 1px solid #e2e8f0;
+      color: #2d3748;
+      font-size: 14px;
+    }
+    tbody tr {
+      background: white;
+      transition: background 0.2s;
+    }
+    tbody tr:hover {
+      background: #f7fafc;
+    }
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+    .delete-btn {
+      padding: 6px 10px;
+      background: #f56565;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      font-size: 16px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .delete-btn:hover {
+      background: #e53e3e;
+      transform: scale(1.15);
+    }
+    .delete-btn:active {
+      transform: scale(0.95);
+    }
+    td:nth-child(2) {
+      font-weight: 600;
+      color: #2d3748;
+    }
+    td:last-child {
+      text-align: center;
+    }
+    th {
+      cursor: pointer;
+      user-select: none;
+      position: relative;
+      padding-right: 30px;
+    }
+    th:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+    .sort-arrow {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 10px;
+      opacity: 0.3;
+    }
+    th.sort-asc .sort-arrow::before {
+      content: '▲';
+      opacity: 1;
+    }
+    th.sort-desc .sort-arrow::before {
+      content: '▼';
+      opacity: 1;
+    }
+    th:not(.sort-asc):not(.sort-desc) .sort-arrow::before {
+      content: '⇅';
+    }
   </style>
 </head>
 <body>
+  <div class="container">
   <h1>Stock Watchlist</h1>
   <p class="hint">Enter a single ticker symbol. This sends exactly ONE call to the Massive API to fetch the latest price, then adds it to your watchlist.</p>
 
   <form id="stock-form">
     <label for="symbol">Ticker symbol</label>
-    <input type="text" id="symbol" name="symbol" placeholder="AAPL" required>
+    <input type="text" id="symbol" name="symbol" list="ticker-symbols" placeholder="AAPL" required autocomplete="off">
+    <datalist id="ticker-symbols">
+      <option value="AAPL">Apple Inc.</option>
+      <option value="MSFT">Microsoft Corporation</option>
+      <option value="GOOGL">Alphabet Inc. (Google)</option>
+      <option value="AMZN">Amazon.com Inc.</option>
+      <option value="TSLA">Tesla Inc.</option>
+      <option value="META">Meta Platforms Inc. (Facebook)</option>
+      <option value="NVDA">NVIDIA Corporation</option>
+      <option value="BRK.B">Berkshire Hathaway Inc.</option>
+      <option value="JPM">JPMorgan Chase & Co.</option>
+      <option value="V">Visa Inc.</option>
+      <option value="WMT">Walmart Inc.</option>
+      <option value="JNJ">Johnson & Johnson</option>
+      <option value="PG">Procter & Gamble Co.</option>
+      <option value="MA">Mastercard Inc.</option>
+      <option value="DIS">Walt Disney Co.</option>
+      <option value="NFLX">Netflix Inc.</option>
+      <option value="ADBE">Adobe Inc.</option>
+      <option value="CRM">Salesforce Inc.</option>
+      <option value="INTC">Intel Corporation</option>
+      <option value="AMD">Advanced Micro Devices</option>
+      <option value="PYPL">PayPal Holdings Inc.</option>
+      <option value="CSCO">Cisco Systems Inc.</option>
+      <option value="PEP">PepsiCo Inc.</option>
+      <option value="KO">Coca-Cola Co.</option>
+      <option value="NKE">Nike Inc.</option>
+      <option value="BA">Boeing Co.</option>
+      <option value="ORCL">Oracle Corporation</option>
+      <option value="IBM">IBM Corporation</option>
+      <option value="QCOM">Qualcomm Inc.</option>
+      <option value="TXN">Texas Instruments</option>
+      <option value="BPL">BHP Group Limited</option>
+    </datalist>
     <button type="submit">Add to watchlist</button>
   </form>
 
@@ -31,14 +245,17 @@
   <table id="watchlist-table">
     <thead>
       <tr>
-        <th>Symbol</th>
-        <th>Email</th>
-        <th>Latest price</th>
-        <th>Updated</th>
+        <th data-sort="symbol">Symbol<span class="sort-arrow"></span></th>
+        <th data-sort="email">Email<span class="sort-arrow"></span></th>
+        <th data-sort="latest_price">Latest Price<span class="sort-arrow"></span></th>
+        <th data-sort="updated_at">Updated<span class="sort-arrow"></span></th>
+        <th>News</th>
+        <th>Actions</th>
       </tr>
     </thead>
     <tbody id="watchlist-body"></tbody>
   </table>
+  </div>
 
   <script>
     const form = document.getElementById("stock-form");
@@ -56,11 +273,34 @@
         watchlistBody.innerHTML = "";
         data.forEach((row) => {
           const tr = document.createElement("tr");
+          
+          // Format price with AUD$ prefix
           const price = row.latest_price !== null && row.latest_price !== undefined
-            ? Number(row.latest_price).toFixed(2)
+            ? `AUD$ ${Number(row.latest_price).toFixed(2)}`
             : "-";
-          const updated = row.updated_at ? new Date(row.updated_at).toLocaleString() : "-";
-          tr.innerHTML = `<td>${row.symbol}</td><td>${row.email || "-"}</td><td>${price}</td><td>${updated}</td>`;
+          
+          // Mask email (show only @domain, mask everything before @)
+          let maskedEmail = "-";
+          if (row.email) {
+            const emailParts = row.email.split('@');
+            if (emailParts.length === 2) {
+              const localPart = emailParts[0];
+              const domain = emailParts[1];
+              const masked = '*'.repeat(localPart.length);
+              maskedEmail = `${masked}@${domain}`;
+            } else {
+              maskedEmail = row.email;
+            }
+          }
+          
+          // Format updated_at timestamp
+          let updatedAt = "-";
+          if (row.updated_at) {
+            const date = new Date(row.updated_at);
+            updatedAt = date.toLocaleString();
+          }
+          
+          tr.innerHTML = `<td>${row.symbol}</td><td>${maskedEmail}</td><td>${price}</td><td>${updatedAt}</td><td><button class="news-btn" data-symbol="${row.symbol}">View News</button></td><td><button class="delete-btn" data-symbol="${row.symbol}">Delete</button></td>`;
           watchlistBody.appendChild(tr);
         });
       } catch (err) {
@@ -84,11 +324,62 @@
           resultEl.textContent = "Error: " + (data.error || resp.statusText);
           return;
         }
-        resultEl.textContent = "Added " + data.symbol + " at price " + data.latest_price;
+        const changeText = data.price_change_pct !== null && data.price_change_pct !== undefined
+          ? ` (${data.price_change_pct >= 0 ? '+' : ''}${data.price_change_pct.toFixed(2)}%)`
+          : '';
+        resultEl.textContent = `Added ${data.symbol} at AUD$ ${data.latest_price}${changeText}`;
         document.getElementById("symbol").value = "";
         loadWatchlist();
       } catch (err) {
         resultEl.textContent = "Request failed: " + err;
+      }
+    });
+
+    // Handle delete and news button clicks
+    watchlistBody.addEventListener("click", async (e) => {
+      if (e.target.classList.contains("delete-btn")) {
+        const symbol = e.target.getAttribute("data-symbol");
+        if (!confirm(`Remove ${symbol} from your watchlist?`)) {
+          return;
+        }
+        
+        resultEl.textContent = "Removing from watchlist...";
+        try {
+          const resp = await fetch(`/watchlist/${symbol}`, {
+            method: "DELETE",
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            resultEl.textContent = "Error: " + (data.error || resp.statusText);
+            return;
+          }
+          resultEl.textContent = "Removed " + symbol + " from watchlist";
+          loadWatchlist();
+        } catch (err) {
+          resultEl.textContent = "Request failed: " + err;
+        }
+      } else if (e.target.classList.contains("news-btn")) {
+        const symbol = e.target.getAttribute("data-symbol");
+        resultEl.textContent = `Loading news for ${symbol}...`;
+        
+        try {
+          const resp = await fetch(`/news/${symbol}`);
+          const data = await resp.json();
+          if (!resp.ok) {
+            resultEl.textContent = "Error: " + (data.error || resp.statusText);
+            return;
+          }
+          if (data.news && data.news.length > 0) {
+            const newsText = data.news.map((article, i) => 
+              `${i + 1}. ${article.title}\n   ${article.article_url || ''}`
+            ).join('\n\n');
+            resultEl.textContent = `News for ${symbol}:\n\n${newsText}`;
+          } else {
+            resultEl.textContent = `No news articles found for ${symbol}`;
+          }
+        } catch (err) {
+          resultEl.textContent = "Failed to load news: " + err;
+        }
       }
     });
 

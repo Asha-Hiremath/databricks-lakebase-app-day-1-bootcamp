@@ -85,3 +85,16 @@ class MassiveClient:
         """
         data = self.get(f"/v2/aggs/ticker/{symbol}/prev")
         return data
+
+    def get_ticker_news(self, symbol: str, limit: int = 10) -> dict:
+        """
+        Fetch recent news articles for a ticker symbol.
+        Uses the /v2/reference/news endpoint with ticker filter.
+        """
+        params = {
+            "ticker": symbol,
+            "limit": limit,
+            "order": "desc"
+        }
+        data = self.get("/v2/reference/news", params=params)
+        return data
