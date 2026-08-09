@@ -19,6 +19,7 @@ from flask import Flask, jsonify, render_template, request
 
 import lakebase
 from massive_client import MassiveClient
+from weather_client import WeatherClient
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("massive-app")
@@ -29,6 +30,19 @@ _w = WorkspaceClient()
 TABLE_NAME = os.environ.get("MASSIVE_TABLE_NAME", "massive_records")
 WATCHLIST_TABLE_NAME = os.environ.get("WATCHLIST_TABLE_NAME", "watchlist")
 NEWS_TABLE_NAME = os.environ.get("NEWS_TABLE_NAME", "ticker_news")
+WEATHER_DOCUMENTS_TABLE = os.environ.get("WEATHER_DOCUMENTS_TABLE", "weather_documents")
+WEATHER_EMBEDDINGS_TABLE = os.environ.get("WEATHER_EMBEDDINGS_TABLE", "weather_embeddings")
+
+# Initialize embedding model for weather search (loaded once at startup)
+_embedding_model = None
+
+def _get_embedding_model():
+    """Lazy-load the sentence-transformers model for weather search."""
+    global _embedding_model
+    if _embedding_model is None:
+        from sentence_transformers import SentenceTransformer
+        _embedding_model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+    return _embedding_model
 
 # Basic stock ticker shape check: 1-10 uppercase letters, with an optional
 # ".X" or ".XX" share-class suffix (e.g. "BRK.B"). This rejects obviously
@@ -405,6 +419,183 @@ def _upsert_batch(items: list[dict]) -> int:
                 count += 1
             conn.commit()
     return count
+
+
+# ============================================================================
+# Weather Intelligence Endpoints
+# ============================================================================
+
+@app.route("/weather/sync", methods=["POST"])
+def sync_weather():
+    """
+    Fetch weather data from the National Weather Service API for given locations,
+    normalize into documents, and upsert into the weather_documents table.
+    
+    Body: {"locations": ["Chicago, IL", "Austin, TX"], "limit": 50}
+    """
+    if not request.is_json:
+        return jsonify({"error": "Request must be JSON"}), 400
+    
+    locations = request.json.get("locations", [])
+    limit = int(request.json.get("limit", 50))
+    
+    if not locations or not isinstance(locations, list):
+        return jsonify({"error": "locations must be a non-empty list"}), 400
+    
+    try:
+        # Fetch weather documents from NWS API
+        client = WeatherClient()
+        documents = client.fetch_weather_documents(locations, limit=limit)
+        
+        if not documents:
+            return jsonify({"synced": 0, "message": "No weather data found for the given locations"})
+        
+        # Upsert into weather_documents table
+        import json as _json
+        count = 0
+        with lakebase.get_connection() as conn:
+            with conn.cursor() as cur:
+                for doc in documents:
+                    cur.execute(
+                        f"""
+                        INSERT INTO {WEATHER_DOCUMENTS_TABLE} (
+                            id, location, source_type, headline, event, narrative_text,
+                            issued_at, effective_at, expires_at, severity, urgency,
+                            temperature, temperature_unit, wind_speed, wind_direction,
+                            payload, synced_at
+                        ) VALUES (
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()
+                        )
+                        ON CONFLICT (id) DO UPDATE SET
+                            location = EXCLUDED.location,
+                            source_type = EXCLUDED.source_type,
+                            headline = EXCLUDED.headline,
+                            event = EXCLUDED.event,
+                            narrative_text = EXCLUDED.narrative_text,
+                            issued_at = EXCLUDED.issued_at,
+                            effective_at = EXCLUDED.effective_at,
+                            expires_at = EXCLUDED.expires_at,
+                            severity = EXCLUDED.severity,
+                            urgency = EXCLUDED.urgency,
+                            temperature = EXCLUDED.temperature,
+                            temperature_unit = EXCLUDED.temperature_unit,
+                            wind_speed = EXCLUDED.wind_speed,
+                            wind_direction = EXCLUDED.wind_direction,
+                            payload = EXCLUDED.payload,
+                            synced_at = now()
+                        """,
+                        (
+                            doc.get("id"),
+                            doc.get("location"),
+                            doc.get("source_type"),
+                            doc.get("headline"),
+                            doc.get("event"),
+                            doc.get("narrative_text"),
+                            doc.get("issued_at"),
+                            doc.get("effective_at"),
+                            doc.get("expires_at"),
+                            doc.get("severity"),
+                            doc.get("urgency"),
+                            doc.get("temperature"),
+                            doc.get("temperature_unit"),
+                            doc.get("wind_speed"),
+                            doc.get("wind_direction"),
+                            _json.dumps(doc.get("payload", {})),
+                        ),
+                    )
+                    count += 1
+                conn.commit()
+        
+        logger.info(f"Synced {count} weather documents for locations: {locations}")
+        return jsonify({"synced": count, "locations": locations})
+    
+    except Exception as e:
+        logger.exception("Error syncing weather data")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/weather/search", methods=["POST"])
+def search_weather():
+    """
+    Semantic search over weather embeddings using pgvector cosine similarity.
+    
+    Body: {"query": "flash flood risk this weekend", "top_k": 5}
+    """
+    if not request.is_json:
+        return jsonify({"error": "Request must be JSON"}), 400
+    
+    query = request.json.get("query", "")
+    top_k = int(request.json.get("top_k", 5))
+    
+    if not query or not isinstance(query, str):
+        return jsonify({"error": "query must be a non-empty string"}), 400
+    
+    # Clamp top_k to reasonable bounds
+    top_k = max(1, min(top_k, 20))
+    
+    try:
+        # Embed the query
+        model = _get_embedding_model()
+        query_vector = model.encode([query])[0].tolist()
+        
+        # Format as PostgreSQL array literal
+        vector_str = '{' + ','.join(str(float(x)) for x in query_vector) + '}'
+        
+        # Run cosine similarity search against weather_embeddings
+        with lakebase.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT 
+                        d.id,
+                        d.location,
+                        d.source_type,
+                        d.headline,
+                        d.event,
+                        d.narrative_text,
+                        d.issued_at,
+                        e.chunk_text,
+                        e.chunk_index,
+                        1 - (e.embedding <=> %s::vector) AS similarity
+                    FROM {WEATHER_EMBEDDINGS_TABLE} e
+                    JOIN {WEATHER_DOCUMENTS_TABLE} d ON d.id = e.document_id
+                    ORDER BY e.embedding <=> %s::vector
+                    LIMIT %s
+                    """,
+                    (vector_str, vector_str, top_k),
+                )
+                results = cur.fetchall()
+        
+        if not results:
+            return jsonify({
+                "query": query,
+                "results": [],
+                "message": "No embeddings found. Run the embedding ingestion script first."
+            })
+        
+        # Format results
+        formatted_results = [
+            {
+                "id": row["id"],
+                "location": row["location"],
+                "source_type": row["source_type"],
+                "headline": row["headline"],
+                "event": row["event"],
+                "narrative_text": row["narrative_text"],
+                "issued_at": row["issued_at"].isoformat() if row["issued_at"] else None,
+                "chunk_text": row["chunk_text"],
+                "chunk_index": row["chunk_index"],
+                "similarity": float(row["similarity"]),
+            }
+            for row in results
+        ]
+        
+        logger.info(f"Weather search for '{query}' returned {len(formatted_results)} results")
+        return jsonify({"query": query, "top_k": top_k, "results": formatted_results})
+    
+    except Exception as e:
+        logger.exception("Error searching weather embeddings")
+        return jsonify({"error": str(e)}), 500
 
 
 if __name__ == '__main__':
